@@ -60,6 +60,11 @@ spec:
         - name: cardmgmt-health-api-socket
           mountPath: /var/run/cardmgmt-health-check-api
           readOnly: true
+        # Optional node health override: one file per node name, read by the health checker of that node.
+        # See the volume below.
+        - name: health-override
+          mountPath: /etc/spyre-health-checker/override
+          readOnly: true
         resources:
           requests:
             cpu: 100m
@@ -125,3 +130,14 @@ spec:
         hostPath:
           path: /usr/local/etc/spyre-cardmgmt
           type: DirectoryOrCreate
+      - name: health-override
+        # Optional ConfigMap spyre-health-override, created and edited by an administrator. The operator
+        # never creates, changes or deletes it, so an entry is not overwritten when the operator reconciles.
+        # A key named after a node forces the health of the Spyre devices of that node: the value is "healthy"
+        # or "unhealthy" for the whole node, or one line "<PF address> healthy|unhealthy" for each card (the
+        # card and its VFs). Without the ConfigMap the volume is empty and nothing changes. The mount must not
+        # use subPath, or kubelet would never update the files. A sample ConfigMap and the instructions are in
+        # the admin guide of the health checker (spyre-operator-docs).
+        configMap:
+          name: spyre-health-override
+          optional: true
