@@ -619,8 +619,9 @@ var _ = Describe("integration test", Label("integration"), Ordered, ContinueOnFa
 			if !clusterPolicy.Spec.HealthChecker.Enabled {
 				Skip("Skip test due to health checker is disabled")
 			}
-			// EnabledReporters defaults to "lspci,cardmgmt" so the cardmgmt reporter
-			// is active in any standard deployment — no cluster policy changes needed.
+			By("enabling all reporters on the health checker")
+			clusterPolicy.Spec.HealthChecker.EnabledReporters = "lspci,cardmgmt,log"
+			testutils.UpdateClusterPolicy(ctx, spyreV2Client, k8sClientset, clusterPolicy, len(nodeNames), spyrev1alpha1.Ready)
 
 			// In pseudo device mode deploy the mock aiu-cardmgmt-health-api sidecar.
 			// It binds to the same hostPath the health-checker already mounts
@@ -635,6 +636,13 @@ var _ = Describe("integration test", Label("integration"), Ordered, ContinueOnFa
 		AfterAll(func() {
 			if itConfig.PseudoDeviceMode {
 				testutils.TeardownMockCardmgmtSidecar(ctx, k8sClientset, testutils.OperatorNamespace)
+			}
+
+			clusterPolicy := &spyrev1alpha1.SpyreClusterPolicy{}
+			err := spyreV2Client.Get(ctx, client.ObjectKey{Namespace: metav1.NamespaceAll, Name: testutils.ClusterPolicyName}, clusterPolicy, &client.GetOptions{})
+			if err == nil {
+				clusterPolicy.Spec.HealthChecker.EnabledReporters = ""
+				testutils.UpdateClusterPolicy(ctx, spyreV2Client, k8sClientset, clusterPolicy, len(nodeNames), spyrev1alpha1.Ready)
 			}
 		})
 

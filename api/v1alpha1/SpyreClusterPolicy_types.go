@@ -308,9 +308,9 @@ type HealthCheckerSpec struct {
 	Enabled bool `json:"enabled,omitempty"`
 
 	// EnabledReporters is a comma-separated list of reporter names to pass to the
-	// health-checker via --enabled-reporters. Supported values: "lspci", "cardmgmt".
-	// Defaults to "lspci,cardmgmt". Set to "lspci" to disable the cardmgmt reporter.
-	// +kubebuilder:default="lspci,cardmgmt"
+	// health-checker via --enabled-reporters. Supported values: "lspci", "cardmgmt", "log".
+	// Defaults to "lspci".
+	// +kubebuilder:default="lspci"
 	// +optional
 	EnabledReporters string `json:"enabledReporters,omitempty"`
 
