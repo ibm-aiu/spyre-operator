@@ -9,8 +9,10 @@ package state_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	spyrev1alpha1 "github.com/ibm-aiu/spyre-operator/api/v1alpha1"
@@ -205,6 +207,91 @@ var _ = Describe("ControlledObject", Ordered, func() {
 				Expect(err).To(BeNil())
 				Expect(string(data)).NotTo(MatchRegexp(`(?m)^kind:\s*Service\s*$`),
 					"%s defines a Service; card management must be reached through the pod IP", f)
+			}
+		})
+	})
+
+	Context("health checker DaemonSet", func() {
+		var checker *corev1.Container
+		var volumes []corev1.Volume
+
+		BeforeEach(func() {
+			runtimeObj, gvk, err := DecodeFromFile(StateScheme,
+				filepath.Join(AssetsPath, "state-init", "spyre-health-checker", "0400_daemonset.yaml"))
+			Expect(err).To(BeNil())
+			Expect(gvk.Kind).To(Equal("DaemonSet"))
+			ds, ok := runtimeObj.(*appsv1.DaemonSet)
+			Expect(ok).To(BeTrue())
+			volumes = ds.Spec.Template.Spec.Volumes
+			checker = nil
+			for i := range ds.Spec.Template.Spec.Containers {
+				if ds.Spec.Template.Spec.Containers[i].Name == "checker" {
+					checker = &ds.Spec.Template.Spec.Containers[i]
+				}
+			}
+			Expect(checker).NotTo(BeNil())
+		})
+
+		It("mounts the optional node health override ConfigMap read-only, without subPath", func() {
+			var mount *corev1.VolumeMount
+			for i := range checker.VolumeMounts {
+				if checker.VolumeMounts[i].MountPath == "/etc/spyre-health-checker/override" {
+					mount = &checker.VolumeMounts[i]
+				}
+			}
+			Expect(mount).NotTo(BeNil())
+			Expect(mount.ReadOnly).To(BeTrue())
+			// a plain directory mount: with a subPath kubelet would never refresh the file after a change
+			Expect(mount.SubPath).To(BeEmpty())
+
+			var source *corev1.ConfigMapVolumeSource
+			for _, v := range volumes {
+				if v.Name == mount.Name {
+					source = v.ConfigMap
+				}
+			}
+			Expect(source).NotTo(BeNil(), "the mount must refer to a ConfigMap volume of the pod")
+			Expect(source.Name).To(Equal("spyre-health-override"))
+			// optional: without the ConfigMap (the normal case) the pod must still start
+			Expect(source.Optional).NotTo(BeNil())
+			Expect(*source.Optional).To(BeTrue())
+		})
+
+		It("ships no ConfigMap named spyre-health-override in any asset: the administrator owns it", func() {
+			// The operator writes the data of every ConfigMap it ships back at each reconcile, so a shipped
+			// spyre-health-override would erase the entries of the administrator. The sample is in the admin
+			// guide (spyre-operator-docs), not here. Every asset is checked, not only those of the health checker.
+			configMap := regexp.MustCompile(`(?m)^kind:\s*ConfigMap\s*$`)
+			override := regexp.MustCompile(`(?m)^\s*name:\s*"?spyre-health-override"?\s*$`)
+			checked := 0
+			err := filepath.WalkDir(AssetsPath, func(path string, d os.DirEntry, err error) error {
+				if err != nil {
+					return fmt.Errorf("walk %s: %w", path, err)
+				}
+				if d.IsDir() {
+					return nil
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					return fmt.Errorf("read %s: %w", path, err)
+				}
+				checked++
+				if configMap.Match(data) && override.Match(data) {
+					Fail(fmt.Sprintf("%s defines the ConfigMap spyre-health-override; it must only be created by an administrator", path))
+				}
+				return nil
+			})
+			Expect(err).To(BeNil())
+			Expect(checked).To(BeNumerically(">", 20), "the walk must find the assets, or this test checks nothing")
+		})
+
+		It("only mounts volumes that the pod defines", func() {
+			defined := map[string]bool{}
+			for _, v := range volumes {
+				defined[v.Name] = true
+			}
+			for _, m := range checker.VolumeMounts {
+				Expect(defined[m.Name]).To(BeTrue(), "mount %s has no volume", m.Name)
 			}
 		})
 	})
