@@ -9,10 +9,8 @@ package state_test
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	spyrev1alpha1 "github.com/ibm-aiu/spyre-operator/api/v1alpha1"
@@ -257,32 +255,27 @@ var _ = Describe("ControlledObject", Ordered, func() {
 			Expect(*source.Optional).To(BeTrue())
 		})
 
-		It("ships no ConfigMap named spyre-health-override in any asset: the administrator owns it", func() {
-			// The operator writes the data of every ConfigMap it ships back at each reconcile, so a shipped
-			// spyre-health-override would erase the entries of the administrator. The sample is in the admin
-			// guide (spyre-operator-docs), not here. Every asset is checked, not only those of the health checker.
-			configMap := regexp.MustCompile(`(?m)^kind:\s*ConfigMap\s*$`)
-			override := regexp.MustCompile(`(?m)^\s*name:\s*"?spyre-health-override"?\s*$`)
-			checked := 0
-			err := filepath.WalkDir(AssetsPath, func(path string, d os.DirEntry, err error) error {
-				if err != nil {
-					return fmt.Errorf("walk %s: %w", path, err)
-				}
-				if d.IsDir() {
-					return nil
-				}
-				data, err := os.ReadFile(path)
-				if err != nil {
-					return fmt.Errorf("read %s: %w", path, err)
-				}
-				checked++
-				if configMap.Match(data) && override.Match(data) {
-					Fail(fmt.Sprintf("%s defines the ConfigMap spyre-health-override; it must only be created by an administrator", path))
-				}
-				return nil
-			})
+		It("ships the override ConfigMap as an editable ConfigMap that holds only the _README key", func() {
+			runtimeObj, gvk, err := DecodeFromFile(StateScheme,
+				filepath.Join(AssetsPath, "state-init", "spyre-health-checker", "0350_health_override_configmap.yaml"))
 			Expect(err).To(BeNil())
-			Expect(checked).To(BeNumerically(">", 20), "the walk must find the assets, or this test checks nothing")
+			Expect(gvk.Kind).To(Equal("ConfigMap"))
+
+			By("being the editable type: a plain ConfigMap would have the entries of the administrator erased at each reconcile")
+			controlled, err := NewControlledObject(context.Background(), gvk.Kind, OpNs, runtimeObj)
+			Expect(err).To(BeNil())
+			_, editable := controlled.(*EditableConfigMap)
+			Expect(editable).To(BeTrue(), "spyre-health-override must be an EditableConfigMap, not a plain ConfigMap")
+			Expect(controlled.GetID().Name).To(Equal(spyreconst.HealthOverrideConfigName))
+
+			By("shipping only keys that no node can be called: an entry made up by the operator would exist everywhere")
+			cm, ok := runtimeObj.(*corev1.ConfigMap)
+			Expect(ok).To(BeTrue())
+			for key := range cm.Data {
+				Expect(key).To(HavePrefix("_"), "the shipped ConfigMap may only hold keys that no node can be called, got %q", key)
+			}
+			Expect(cm.Data).To(HaveKey("_README"))
+			Expect(cm.Data["_README"]).NotTo(BeEmpty())
 		})
 
 		It("only mounts volumes that the pod defines", func() {

@@ -477,6 +477,190 @@ var _ = Describe("ControlledComponent", Ordered, func() {
 		})
 	})
 
+	Context("health override ConfigMap of the health checker", func() {
+		var component *ControlledComponent
+		var policy *spyrev1alpha1.SpyreClusterPolicy
+		overrideKey := client.ObjectKey{Name: spyreconst.HealthOverrideConfigName, Namespace: OpNs}
+
+		BeforeEach(func() {
+			componentName := spyreconst.HealthCheckerResourceName
+			componentPath := filepath.Join(AssetsPath, "state-init", componentName)
+			var err error
+			component, err = NewControlledComponent(ctx, StateClient, StateScheme, componentPath, OpNs, componentName)
+			Expect(err).To(BeNil())
+
+			policy = &spyrev1alpha1.SpyreClusterPolicy{}
+			Expect(K8sClient.Get(ctx, client.ObjectKey{Name: cpName}, policy)).To(Succeed())
+			policy.Spec.HealthChecker = spyrev1alpha1.HealthCheckerSpec{
+				Enabled:          true,
+				DeploymentConfig: ValidDeploymentConfig("health-checker"),
+			}
+			Expect(component.Transform(policy, &ClusterState{OperatorNamespace: OpNs})).To(Succeed())
+			DeferCleanup(func() {
+				// the component is deleted with its objects, and the ConfigMap if it is still there
+				_ = component.DeleteAll(ctx)
+				_ = K8sClient.Delete(ctx, &corev1.ConfigMap{
+					ObjectMeta: metav1.ObjectMeta{Name: overrideKey.Name, Namespace: overrideKey.Namespace}})
+			})
+		})
+
+		getOverride := func() *corev1.ConfigMap {
+			cm := &corev1.ConfigMap{}
+			ExpectWithOffset(1, K8sClient.Get(ctx, overrideKey, cm)).To(Succeed())
+			return cm
+		}
+
+		// sync is one reconcile of the component. The status it returns is not the point here, and a DaemonSet that
+		// is not ready yet makes it say so, so only an error is checked.
+		sync := func() {
+			_, _, err := component.Sync(ctx)
+			ExpectWithOffset(1, err).To(BeNil())
+		}
+
+		It("creates the ConfigMap with the _README key and the owner of the policy when it does not exist", func() {
+			sync()
+			cm := getOverride()
+			Expect(cm.Data).To(HaveKey("_README"))
+			Expect(cm.Data).To(HaveLen(1))
+			Expect(cm.OwnerReferences).To(HaveLen(1))
+			Expect(cm.OwnerReferences[0].Kind).To(Equal("SpyreClusterPolicy"))
+			Expect(cm.OwnerReferences[0].Name).To(Equal(cpName))
+		})
+
+		It("keeps the entries of the administrator, however often the component is synchronized", func() {
+			sync()
+			cm := getOverride()
+			cm.Data["worker-3"] = "0000:1a:00.0 unhealthy\n"
+			cm.Data["worker-5"] = "healthy"
+			Expect(K8sClient.Update(ctx, cm)).To(Succeed())
+
+			for i := 0; i < 3; i++ {
+				sync()
+			}
+			cm = getOverride()
+			Expect(cm.Data).To(HaveKeyWithValue("worker-3", "0000:1a:00.0 unhealthy\n"))
+			Expect(cm.Data).To(HaveKeyWithValue("worker-5", "healthy"))
+			Expect(cm.Data).To(HaveKey("_README"))
+		})
+
+		It("puts the shipped _README back when it was edited or removed, and a removed entry stays removed", func() {
+			sync()
+			shipped := getOverride().Data["_README"]
+			Expect(shipped).NotTo(BeEmpty())
+
+			By("replacing the README by the administrator's own text")
+			cm := getOverride()
+			cm.Data["_README"] = "my own notes"
+			cm.Data["worker-3"] = "unhealthy"
+			Expect(K8sClient.Update(ctx, cm)).To(Succeed())
+			sync()
+			cm = getOverride()
+			Expect(cm.Data).To(HaveKeyWithValue("_README", shipped))
+			Expect(cm.Data).To(HaveKeyWithValue("worker-3", "unhealthy"))
+
+			By("removing the README and an entry")
+			delete(cm.Data, "_README")
+			delete(cm.Data, "worker-3")
+			Expect(K8sClient.Update(ctx, cm)).To(Succeed())
+			sync()
+			Expect(getOverride().Data).To(Equal(map[string]string{"_README": shipped}))
+		})
+
+		It("keeps the labels and annotations of the administrator", func() {
+			sync()
+			cm := getOverride()
+			cm.Labels = map[string]string{"team": "gpu-ops"}
+			cm.Annotations = map[string]string{"note": "owned by the on-call admin"}
+			Expect(K8sClient.Update(ctx, cm)).To(Succeed())
+			sync()
+
+			cm = getOverride()
+			Expect(cm.Labels).To(HaveKeyWithValue("team", "gpu-ops"))
+			Expect(cm.Annotations).To(HaveKeyWithValue("note", "owned by the on-call admin"))
+		})
+
+		It("puts the _README back into a ConfigMap that has no data at all, without failing", func() {
+			// all entries and the README removed: the live ConfigMap has a nil data map, which a plain loop over the
+			// shipped keys would write into and panic
+			sync()
+			shipped := getOverride().Data["_README"]
+			cm := getOverride()
+			cm.Data = nil
+			Expect(K8sClient.Update(ctx, cm)).To(Succeed())
+			Expect(getOverride().Data).To(BeNil())
+
+			sync()
+			Expect(getOverride().Data).To(Equal(map[string]string{"_README": shipped}))
+		})
+
+		It("creates it again if the administrator deleted it", func() {
+			sync()
+			Expect(K8sClient.Delete(ctx, getOverride())).To(Succeed())
+			sync()
+			Expect(getOverride().Data).To(HaveKey("_README"))
+		})
+
+		It("is removed, entries included, when the health checker is disabled", func() {
+			sync()
+			cm := getOverride()
+			cm.Data["worker-3"] = "unhealthy"
+			Expect(K8sClient.Update(ctx, cm)).To(Succeed())
+
+			component.SetDisable(true)
+			sync()
+			err := K8sClient.Get(ctx, overrideKey, &corev1.ConfigMap{})
+			Expect(errors.IsNotFound(err)).To(BeTrue(), "the ConfigMap must be deleted with the component, got: %v", err)
+
+			By("coming back, empty, when the health checker is enabled again")
+			component.SetDisable(false)
+			sync()
+			Expect(getOverride().Data).To(Equal(map[string]string{"_README": getOverride().Data["_README"]}))
+		})
+
+		It("puts the owner of the policy back when the live ConfigMap has lost it", func() {
+			// The owner is what removes the ConfigMap with the policy. A ConfigMap that was created by hand before the
+			// operator, or whose owner was removed, is adopted again at the next reconcile, and its entries stay.
+			sync()
+			cm := getOverride()
+			cm.OwnerReferences = nil
+			cm.Data["worker-3"] = "unhealthy"
+			Expect(K8sClient.Update(ctx, cm)).To(Succeed())
+			Expect(getOverride().OwnerReferences).To(BeEmpty())
+
+			sync()
+			cm = getOverride()
+			Expect(cm.OwnerReferences).To(HaveLen(1))
+			Expect(cm.OwnerReferences[0].Kind).To(Equal("SpyreClusterPolicy"))
+			Expect(cm.Data).To(HaveKeyWithValue("worker-3", "unhealthy"))
+		})
+
+		It("adopts a ConfigMap that the administrator created before the operator did: owner and README added, entries kept", func() {
+			Expect(K8sClient.Create(ctx, &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: overrideKey.Name, Namespace: overrideKey.Namespace},
+				Data:       map[string]string{"worker-1": "0000:1a:00.0 unhealthy\n"},
+			})).To(Succeed())
+
+			sync()
+			cm := getOverride()
+			Expect(cm.Data).To(HaveLen(2))
+			Expect(cm.Data).To(HaveKeyWithValue("worker-1", "0000:1a:00.0 unhealthy\n"))
+			Expect(cm.Data).To(HaveKey("_README"))
+			Expect(cm.OwnerReferences).To(HaveLen(1))
+		})
+
+		It("does not take an entry of the administrator along when another ConfigMap of the component is synchronized", func() {
+			// a plain ConfigMap would have its data replaced. This one is not a plain ConfigMap, whatever else changes.
+			sync()
+			cm := getOverride()
+			cm.Data["worker-9"] = "unhealthy"
+			Expect(K8sClient.Update(ctx, cm)).To(Succeed())
+			policy.Spec.HealthChecker.Args = []string{"--timer", "5s"}
+			Expect(component.Transform(policy, &ClusterState{OperatorNamespace: OpNs})).To(Succeed())
+			sync()
+			Expect(getOverride().Data).To(HaveKeyWithValue("worker-9", "unhealthy"))
+		})
+	})
+
 	Context("Component state management", func() {
 		It("can check if component is ready when disabled", func() {
 			component := &ControlledComponent{}

@@ -296,6 +296,8 @@ func NewConfigMap(defaultObj *DefaultControlledObject,
 				ConfigMap: cmObj,
 				data:      obj.DeepCopy().Data,
 			}, nil
+		case spyreconst.HealthOverrideConfigName:
+			return &EditableConfigMap{ConfigMap: cmObj}, nil
 		default:
 			return &cmObj, nil
 		}
@@ -321,6 +323,35 @@ func (obj *ConfigMap) Sync(ctx context.Context,
 	}
 	obj.syncOwners(&getObj.ObjectMeta)
 	getObj.Data = obj.loadedObj.Data
+	return getObj, nil
+}
+
+// EditableConfigMap is a ConfigMap that the administrator edits: the operator creates it from the asset when it does
+// not exist, and afterwards puts back only the keys that the asset ships (such as the _README of the health override)
+// and refreshes the owner reference. Every other key, and the labels and annotations, belong to the administrator.
+// A ConfigMap that is not editable has its whole data set to the asset's at every reconcile, which would erase what
+// the administrator entered.
+type EditableConfigMap struct {
+	ConfigMap
+}
+
+// Sync returns the live ConfigMap with the owner references brought up to date and the keys of the asset put back.
+// The other keys of the data, and the labels and annotations, of the live object are left as they are, so a key
+// shipped by the asset cannot be removed by accident, and an entry of the administrator is never overwritten.
+func (obj *EditableConfigMap) Sync(ctx context.Context,
+	k8sClient client.Client) (client.Object, error) {
+	getObj := &corev1.ConfigMap{}
+	namespacedName := types.NamespacedName{Name: obj.loadedObj.Name, Namespace: obj.loadedObj.Namespace}
+	if err := k8sClient.Get(ctx, namespacedName, getObj); err != nil {
+		return nil, err //nolint:wrapcheck
+	}
+	obj.syncOwners(&getObj.ObjectMeta)
+	if getObj.Data == nil { // a ConfigMap whose entries were all removed has no data at all
+		getObj.Data = map[string]string{}
+	}
+	for k, v := range obj.loadedObj.Data {
+		getObj.Data[k] = v
+	}
 	return getObj, nil
 }
 

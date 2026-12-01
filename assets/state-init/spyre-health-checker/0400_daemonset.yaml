@@ -131,13 +131,14 @@ spec:
           path: /usr/local/etc/spyre-cardmgmt
           type: DirectoryOrCreate
       - name: health-override
-        # Optional ConfigMap spyre-health-override, created and edited by an administrator. The operator
-        # never creates, changes or deletes it, so an entry is not overwritten when the operator reconciles.
-        # A key named after a node forces the health of the Spyre devices of that node: the value is "healthy"
-        # or "unhealthy" for the whole node, or one line "<PF address> healthy|unhealthy" for each card (the
-        # card and its VFs). Without the ConfigMap the volume is empty and nothing changes. The mount must not
-        # use subPath, or kubelet would never update the files. A sample ConfigMap and the instructions are in
-        # the admin guide of the health checker (spyre-operator-docs).
+        # ConfigMap spyre-health-override (0350_health_override_configmap.yaml). The operator creates it when it
+        # is missing and afterwards only puts back its _README key (EditableConfigMap), so the entries that an
+        # administrator adds are not overwritten. A key named after a node forces the health of the Spyre devices
+        # of that node: the value is "healthy" or "unhealthy" for the whole node, or one line
+        # "<PF address> healthy|unhealthy" for each card (the card and its VFs). The volume stays optional, so
+        # the pod also starts when an administrator has deleted the ConfigMap, and nothing changes then. The
+        # mount must not use subPath, or kubelet would never update the files. See the admin guide of the
+        # health checker (spyre-operator-docs).
         configMap:
           name: spyre-health-override
           optional: true
