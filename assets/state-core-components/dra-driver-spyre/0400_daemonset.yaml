@@ -49,6 +49,11 @@ spec:
           cp -a /usr/lib64/libpciaccess.so* /mnt/spyre/senlib/lib/ 2> /dev/null || true
           cp -a /usr/lib64/libOpenCL.so*    /mnt/spyre/senlib/lib/ 2> /dev/null || true
           cp -a /usr/lib64/libpython3.12.so* /mnt/spyre/senlib/lib/
+        resources:
+          limits:
+            ephemeral-storage: 512Mi
+          requests:
+            ephemeral-storage: 256Mi
         volumeMounts:
         - name: spyre-senlib
           mountPath: /mnt/spyre
@@ -103,7 +108,7 @@ spec:
           limits:
             cpu: 1000m
             memory: 1Gi
-            ephemeral-storage: 2M
+            ephemeral-storage: 50Mi
           requests:
             cpu: 10m
             memory: 128Mi
