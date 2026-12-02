@@ -318,10 +318,26 @@ func CheckOperatorAssetsRunning(ctx context.Context, spyreV2Client client.Client
 			_, err = k8sClientset.CoreV1().Services(OperatorNamespace).Get(ctx, healthCheckerName, metav1.GetOptions{})
 			g.Expect(err).To(BeNil())
 		}).WithTimeout(5 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
+		By("checking that the operator created the health override ConfigMap")
+		Eventually(func(g Gomega) {
+			cm, err := k8sClientset.CoreV1().ConfigMaps(OperatorNamespace).Get(ctx, spyreconst.HealthOverrideConfigName, metav1.GetOptions{})
+			g.Expect(err).To(BeNil())
+			g.Expect(cm.Data).To(HaveKey("_README"))
+			g.Expect(cm.Data["_README"]).NotTo(BeEmpty())
+			// the owner is what removes the ConfigMap with the policy
+			g.Expect(cm.OwnerReferences).To(HaveLen(1))
+			g.Expect(cm.OwnerReferences[0].Kind).To(Equal("SpyreClusterPolicy"))
+			g.Expect(cm.OwnerReferences[0].Name).To(Equal(clusterPolicy.Name))
+		}).WithTimeout(5 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
 	} else {
 		Eventually(func(g Gomega) {
 			_, err := k8sClientset.AppsV1().DaemonSets(OperatorNamespace).Get(ctx, spyreconst.HealthCheckerResourceName, metav1.GetOptions{})
 			g.Expect(errors.IsNotFound(err)).To(BeTrue())
+		}).WithTimeout(5 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
+		By("checking that the health override ConfigMap is removed with the health checker")
+		Eventually(func(g Gomega) {
+			_, err := k8sClientset.CoreV1().ConfigMaps(OperatorNamespace).Get(ctx, spyreconst.HealthOverrideConfigName, metav1.GetOptions{})
+			g.Expect(errors.IsNotFound(err)).To(BeTrue(), "the health override ConfigMap must be deleted when the health checker is disabled, got: %v", err)
 		}).WithTimeout(5 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
 	}
 	By("checking device plugin")

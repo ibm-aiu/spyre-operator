@@ -88,6 +88,9 @@ const (
 	CardManagementClaimName  = "cardmgmt"
 	CardManagementConfigName = "spyre-cardmgmt-config"
 	CardManagementConfigFile = "aiucardmgmt.ini"
+	// HealthOverrideConfigName is the ConfigMap that an administrator edits to override the health of a node or of a
+	// card. The operator creates it when it is missing, and afterwards only keeps the keys that its asset ships.
+	HealthOverrideConfigName = "spyre-health-override"
 
 	// constants regarding the card management health-check API sidecar
 	CardManagementHealthApiContainerName     = "health-api"

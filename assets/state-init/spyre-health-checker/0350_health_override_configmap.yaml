@@ -1,0 +1,45 @@
+# Copyright (c) 2025, 2026 IBM Corp.
+# SPDX-License-Identifier: Apache-2.0
+
+# Optional node health override of the Spyre health checker (see the Health Checker Guide, section "Override the
+# health of a node or a card").
+#
+# The operator creates this ConfigMap when it does not exist. Afterwards it only puts back the key _README and keeps the
+# owner reference up to date (EditableConfigMap in internal/state): the entries that an administrator adds are not
+# overwritten. The ConfigMap is owned by the SpyreClusterPolicy: it is removed, entries included, when the policy is
+# deleted or the health checker is disabled. The health checker DaemonSet mounts it as an optional volume
+# (0400_daemonset.yaml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: spyre-health-override
+  namespace: "FILLED BY THE OPERATOR"
+data:
+  _README: |
+    An administrator can override the health of a whole node, or of single cards of a node.
+    Add one key per node, named exactly like the node. The value says what to override:
+
+    Per node: the value is one word, healthy or unhealthy. Every Spyre device of the node is reported
+    ONLINE (healthy) or IN_ERROR (unhealthy, so no new pod gets one):
+
+      data:
+        worker-1: unhealthy
+
+    Per card: the value has one line per card, the PCI address of the card (its PF) and then healthy or
+    unhealthy. A line covers the card and its VFs, and wins over a line for the whole node:
+
+      data:
+        worker-2: |
+          # card 1a is being replaced, card 41 shows a false error
+          0000:1a:00.0 unhealthy
+          0000:41:00.0 healthy
+
+    Add or change an entry with, for example:
+      oc patch configmap spyre-health-override -n <operator-namespace> --type merge -p '{"data":{"worker-1":"unhealthy"}}'
+
+    healthy has no expiry and can hide real faults: remove the entry when the work is done.
+    A card that has lost its kernel driver stays IN_ERROR even when a line says healthy.
+    A change takes effect within a couple of minutes.
+
+    The operator never changes your entries, and puts this _README back if it is removed. The entries are removed
+    with the SpyreClusterPolicy, or when the health checker is disabled.

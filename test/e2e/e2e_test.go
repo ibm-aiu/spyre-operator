@@ -916,6 +916,44 @@ var _ = Describe("e2e test", Label("e2e"), Ordered, func() {
 			Expect(body).To(ContainSubstring("spyre_device_state"))
 		})
 
+		It("keeps the entries of the health override ConfigMap and puts its _README back when the operator reconciles", func() {
+			// The entry is for a node that does not exist, so no health is overridden: only the ConfigMap is exercised.
+			const entryKey, entryValue = "e2e-test-node", "unhealthy"
+			cmClient := k8sClientset.CoreV1().ConfigMaps(OperatorNamespace)
+
+			By("adding an entry and removing the _README, as an administrator can")
+			err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+				cm, err := cmClient.Get(ctx, spyreconst.HealthOverrideConfigName, metav1.GetOptions{})
+				if err != nil {
+					return err //nolint:wrapcheck
+				}
+				delete(cm.Data, "_README")
+				cm.Data[entryKey] = entryValue
+				_, err = cmClient.Update(ctx, cm, metav1.UpdateOptions{})
+				return err //nolint:wrapcheck
+			})
+			Expect(err).To(BeNil())
+
+			By("making the operator reconcile: updating the policy without a change sets its state to not ready and back")
+			clusterPolicy := &spyrev1alpha1.SpyreClusterPolicy{}
+			err = spyreV2Client.Get(ctx,
+				client.ObjectKey{Namespace: metav1.NamespaceAll, Name: ClusterPolicyName}, clusterPolicy)
+			Expect(err).To(BeNil())
+			UpdateClusterPolicy(ctx, spyreV2Client, k8sClientset, clusterPolicy, len(nodeNames), spyrev1alpha1.Ready)
+
+			By("checking that the operator put the _README back and left the entry alone")
+			// Only a reconcile can put the _README back, so this also shows that one ran after the change above.
+			Eventually(func(g Gomega) {
+				cm, err := cmClient.Get(ctx, spyreconst.HealthOverrideConfigName, metav1.GetOptions{})
+				g.Expect(err).To(BeNil())
+				g.Expect(cm.Data).To(HaveKey("_README"))
+				g.Expect(cm.Data).To(HaveKeyWithValue(entryKey, entryValue))
+				g.Expect(cm.OwnerReferences).To(HaveLen(1))
+				g.Expect(cm.OwnerReferences[0].Kind).To(Equal("SpyreClusterPolicy"))
+			}).WithTimeout(2 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+			// the ConfigMap is deleted with the health checker when this context ends, which removes the entry
+		})
+
 		It("runs ras-watcher test pod and health checker detects card 0000:40:00.0 as unhealthy", func() {
 			if !testConfig.PseudoDeviceMode {
 				Skip("only available for pseudo device mode")
