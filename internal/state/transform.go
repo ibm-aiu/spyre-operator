@@ -183,8 +183,7 @@ func TransformHealthChecker(obj *appsv1.DaemonSet, config *spyrev1alpha1.SpyreCl
 	applyExperimentalModes(&(obj.Spec.Template.Spec.Containers[0]), config.ExperimentalMode)
 
 	// Inject --enabled-reporters from the cluster policy.
-	// EnabledReporters defaults to "lspci,cardmgmt" via the API server default,
-	// so the cardmgmt reporter is active in every fresh deployment. The fallback
+	// EnabledReporters defaults to "lspci" via the API server default. The fallback
 	// to "lspci" only applies to pre-existing objects that predate the field.
 	reporters := config.HealthChecker.EnabledReporters
 	if reporters == "" {

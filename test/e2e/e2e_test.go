@@ -836,6 +836,7 @@ var _ = Describe("e2e test", Label("e2e"), Ordered, func() {
 				client.ObjectKey{Namespace: metav1.NamespaceAll, Name: ClusterPolicyName}, clusterPolicy)
 			Expect(err).To(BeNil())
 			clusterPolicy.Spec.HealthChecker.Enabled = true
+			clusterPolicy.Spec.HealthChecker.EnabledReporters = "log"
 			debugLevel := "debug"
 			clusterPolicy.Spec.LogLevel = &debugLevel
 			clusterPolicy.Spec.HealthChecker.NodeSelector = map[string]string{"kubernetes.io/hostname": targetNodeName}
@@ -992,6 +993,7 @@ var _ = Describe("e2e test", Label("e2e"), Ordered, func() {
 			err := spyreV2Client.Get(ctx, client.ObjectKey{Namespace: metav1.NamespaceAll, Name: ClusterPolicyName}, clusterPolicy)
 			Expect(err).To(BeNil())
 			clusterPolicy.Spec.HealthChecker.Enabled = false
+			clusterPolicy.Spec.HealthChecker.EnabledReporters = ""
 			infoLevel := "info"
 			clusterPolicy.Spec.LogLevel = &infoLevel
 			UpdateClusterPolicy(ctx, spyreV2Client, k8sClientset, clusterPolicy, len(nodeNames), spyrev1alpha1.Ready)
