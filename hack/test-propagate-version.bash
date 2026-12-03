@@ -33,7 +33,7 @@ assert_eq() {
 	local expected="$2"
 	local actual="$3"
 	if [ "${expected}" = "${actual}" ]; then
-		pass "${description}"
+		pass "${description} = '${expected}'"
 	else
 		fail "${description} — expected '${expected}', got '${actual}'"
 	fi
@@ -65,7 +65,6 @@ ln -s "${REPO_ROOT}/bin/yamlfmt" "${TMPDIR}/bin/yamlfmt"
 ln -s "${REPO_ROOT}/.yamlfmt" "${TMPDIR}/.yamlfmt"
 
 # Copy all files that the script modifies
-cp "${REPO_ROOT}/catalog/config.yaml" "${TMPDIR}/catalog/config.yaml"
 cp "${REPO_ROOT}/config/manager/kustomization.yaml" "${TMPDIR}/config/manager/kustomization.yaml"
 cp "${REPO_ROOT}/config/olm/catalog-source.yaml" "${TMPDIR}/config/olm/catalog-source.yaml"
 cp "${REPO_ROOT}/config/olm/subscription.yaml" "${TMPDIR}/config/olm/subscription.yaml"
@@ -84,11 +83,18 @@ readonly TEST_VERSION="7.7.7"
 readonly TEST_REGISTRY="test.registry.io/test-namespace"
 readonly TEST_CHANNEL="stable-v7.7"
 
+# When no BOM file is given, component versions default to the given version
+readonly EXPORTER_VERSION="${TEST_VERSION}"
+readonly DEVICE_PLUGIN_VERSION="${TEST_VERSION}"
+readonly SCHEDULER_VERSION="${TEST_VERSION}"
+readonly POD_VALIDATOR_VERSION="${TEST_VERSION}"
+readonly HEALTH_CHECKER_VERSION="${TEST_VERSION}"
+
 echo ""
-echo "Running propagate-version.bash ${TEST_VERSION} ${TEST_REGISTRY} ${TEST_CHANNEL} ..."
+echo "Running propagate-version.bash ${TEST_VERSION} ${TEST_REGISTRY} ${TEST_CHANNEL} (no BOM file) ..."
 # The script uses relative paths (e.g. config/manager/kustomization.yaml) that resolve
 # against the current working directory, so we must cd into TMPDIR first.
-(cd "${TMPDIR}" && "${TMPDIR}/hack/propagate-version.bash" \
+(cd "${TMPDIR}" && env -u SPYRE_OPERATOR_BOMFILE "${TMPDIR}/hack/propagate-version.bash" \
 	"${TEST_VERSION}" \
 	"${TEST_REGISTRY}" \
 	"${TEST_CHANNEL}")
@@ -115,18 +121,6 @@ echo "=== Asserting config/olm/subscription.yaml ==="
 assert_eq "spec.channel" \
 	"${TEST_CHANNEL}" \
 	"$("${YQ}" -r '.spec.channel' "${TMPDIR}/config/olm/subscription.yaml")"
-
-echo ""
-echo "=== Asserting catalog/config.yaml ==="
-assert_eq "catalog.version" \
-	"${TEST_VERSION}" \
-	"$("${YQ}" -r '.catalog.version' "${TMPDIR}/catalog/config.yaml")"
-assert_eq "bundle.version" \
-	"${TEST_VERSION}" \
-	"$("${YQ}" -r '.bundle.version' "${TMPDIR}/catalog/config.yaml")"
-assert_eq "operator.version" \
-	"${TEST_VERSION}" \
-	"$("${YQ}" -r '.operator.version' "${TMPDIR}/catalog/config.yaml")"
 
 echo ""
 echo "=== Asserting config/samples/spyre_v1alpha1_spyreclusterpolicy.yaml ==="
@@ -199,6 +193,84 @@ assert_eq "bundle.channels.v1" \
 assert_eq "bundle.channel.default.v1" \
 	"${TEST_CHANNEL}" \
 	"$("${YQ}" -r '.annotations["operators.operatorframework.io.bundle.channel.default.v1"]' "${TMPDIR}/bundle/metadata/annotations.yaml")"
+
+# ── run again with a BOM file given via SPYRE_OPERATOR_BOMFILE ────────────────
+# Generate test-bom.yaml with a release-candidate version and a different version
+# for each component, to verify the component versions are taken from the BOM.
+
+readonly RC_VERSION="${TEST_VERSION}-rc.1"
+readonly TEST_BOM="${TMPDIR}/test-bom.yaml"
+readonly BOM_EXPORTER_VERSION="${RC_VERSION}"
+readonly BOM_DEVICE_PLUGIN_VERSION="2.2.2"
+readonly BOM_DEVICE_PLUGIN_INIT_VERSION="3.3.3"
+readonly BOM_SCHEDULER_VERSION="4.4.4"
+readonly BOM_POD_VALIDATOR_VERSION="5.5.5"
+readonly BOM_HEALTH_CHECKER_VERSION="6.6.6"
+readonly BOM_DRA_DRIVER_VERSION="8.8.8"
+
+cat >"${TEST_BOM}" <<EOF
+catalog:
+  version: 0.0.1
+bundle:
+  version: 0.0.1
+operator:
+  version: 0.0.1
+exporter:
+  version: ${BOM_EXPORTER_VERSION}
+devicePlugin:
+  version: ${BOM_DEVICE_PLUGIN_VERSION}
+devicePluginInit:
+  version: ${BOM_DEVICE_PLUGIN_INIT_VERSION}
+scheduler:
+  version: ${BOM_SCHEDULER_VERSION}
+podValidator:
+  version: ${BOM_POD_VALIDATOR_VERSION}
+healthChecker:
+  version: ${BOM_HEALTH_CHECKER_VERSION}
+draDriver:
+  version: ${BOM_DRA_DRIVER_VERSION}
+EOF
+
+echo ""
+echo "Running propagate-version.bash ${RC_VERSION} ${TEST_REGISTRY} ${TEST_CHANNEL} with BOM ${TEST_BOM} ..."
+(cd "${TMPDIR}" && SPYRE_OPERATOR_BOMFILE="${TEST_BOM}" "${TMPDIR}/hack/propagate-version.bash" \
+	"${RC_VERSION}" \
+	"${TEST_REGISTRY}" \
+	"${TEST_CHANNEL}")
+
+echo ""
+echo "=== Asserting test-bom.yaml is patched with ${RC_VERSION} ==="
+assert_eq "catalog.version" \
+	"${RC_VERSION}" \
+	"$("${YQ}" -r '.catalog.version' "${TEST_BOM}")"
+assert_eq "bundle.version" \
+	"${RC_VERSION}" \
+	"$("${YQ}" -r '.bundle.version' "${TEST_BOM}")"
+assert_eq "operator.version" \
+	"${RC_VERSION}" \
+	"$("${YQ}" -r '.operator.version' "${TEST_BOM}")"
+
+echo ""
+echo "=== Asserting component versions from the BOM in config/samples ==="
+readonly SAMPLE="${TMPDIR}/config/samples/spyre_v1alpha1_spyreclusterpolicy.yaml"
+assert_eq "spec.metricsExporter.version" "${BOM_EXPORTER_VERSION}" "$("${YQ}" -r '.spec.metricsExporter.version' "${SAMPLE}")"
+assert_eq "spec.devicePlugin.version" "${BOM_DEVICE_PLUGIN_VERSION}" "$("${YQ}" -r '.spec.devicePlugin.version' "${SAMPLE}")"
+assert_eq "spec.scheduler.version" "${BOM_SCHEDULER_VERSION}" "$("${YQ}" -r '.spec.scheduler.version' "${SAMPLE}")"
+assert_eq "spec.podValidator.version" "${BOM_POD_VALIDATOR_VERSION}" "$("${YQ}" -r '.spec.podValidator.version' "${SAMPLE}")"
+assert_eq "spec.healthChecker.version" "${BOM_HEALTH_CHECKER_VERSION}" "$("${YQ}" -r '.spec.healthChecker.version' "${SAMPLE}")"
+
+echo ""
+echo "=== Asserting component versions from the BOM in test/config.yaml ==="
+readonly TEST_CONFIG="${TMPDIR}/test/config.yaml"
+assert_eq "operator.version" "${RC_VERSION}" "$("${YQ}" -r '.operator.version' "${TEST_CONFIG}")"
+assert_eq "mockUser.version" "${RC_VERSION}" "$("${YQ}" -r '.mockUser.version' "${TEST_CONFIG}")"
+assert_eq "exporter.version" "${BOM_EXPORTER_VERSION}" "$("${YQ}" -r '.exporter.version' "${TEST_CONFIG}")"
+assert_eq "devicePlugin.version" "${BOM_DEVICE_PLUGIN_VERSION}" "$("${YQ}" -r '.devicePlugin.version' "${TEST_CONFIG}")"
+assert_eq "devicePluginInit.version" "${BOM_DEVICE_PLUGIN_INIT_VERSION}" "$("${YQ}" -r '.devicePluginInit.version' "${TEST_CONFIG}")"
+assert_eq "scheduler.version" "${BOM_SCHEDULER_VERSION}" "$("${YQ}" -r '.scheduler.version' "${TEST_CONFIG}")"
+assert_eq "podValidator.version" "${BOM_POD_VALIDATOR_VERSION}" "$("${YQ}" -r '.podValidator.version' "${TEST_CONFIG}")"
+assert_eq "healthChecker.version" "${BOM_HEALTH_CHECKER_VERSION}" "$("${YQ}" -r '.healthChecker.version' "${TEST_CONFIG}")"
+assert_eq "draDriver.version" "${BOM_DRA_DRIVER_VERSION}" "$("${YQ}" -r '.draDriver.version' "${TEST_CONFIG}")"
 
 # ── summary ───────────────────────────────────────────────────────────────────
 

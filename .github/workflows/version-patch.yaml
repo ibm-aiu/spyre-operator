@@ -111,19 +111,6 @@ jobs:
           echo "✓ All component versions validated successfully"
         fi
 
-    - name: Update release-artifacts.yaml and configs
-      run: |
-        if [ -f "release-artifacts.yaml" ]; then
-          echo "Updating release-artifacts.yaml with component versions..."
-          yq eval '.devicePlugin.version = "${{ steps.component_versions.outputs.spyre-device-plugin_version }}"' -i release-artifacts.yaml
-          yq eval '.scheduler.version = "${{ steps.component_versions.outputs.spyre-scheduler-plugins_version }}"' -i release-artifacts.yaml
-          yq eval '.podValidator.version = "${{ steps.component_versions.outputs.spyre-webhook-validator_version }}"' -i release-artifacts.yaml
-          yq eval '.healthChecker.version = "${{ steps.component_versions.outputs.spyre-health-checker_version }}"' -i release-artifacts.yaml
-          yq eval '.draDriver.version = "${{ steps.component_versions.outputs.dra-driver-spyre_version }}"' -i release-artifacts.yaml
-          yq eval '.exporter.version = "${{ env.NEW_VERSION }}-dev"' -i release-artifacts.yaml
-          yq eval '.devicePluginInit.version = "${{ steps.component_versions.outputs.spyre-device-plugin_version }}"' -i release-artifacts.yaml
-        fi
-
     - name: Run make bundle and propagate version
       run: |
         MINOR_VERSION=$(echo "${NEW_VERSION}" | cut -d. -f1-2)
