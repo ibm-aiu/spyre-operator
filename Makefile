@@ -461,9 +461,12 @@ clean: ## Clean-up intermediate artifacts
 	-rm -rf local.mk
 	-rm -rf catalog/base_template.yaml catalog/catalog-source.yaml catalog/spyre-operator/spyre-operator.yaml
 
+# BOM: optional path to a BOM yaml file. If empty, component versions default to VERSION.
+BOM ?=
+
 .PHONY: propagate-version
 propagate-version: yq yamlfmt ## Propagate version to all required files
-	hack/propagate-version.bash $(VERSION) $(REGISTRY) $(DEFAULT_CHANNEL) $(RELEASE_VERSION)
+	hack/propagate-version.bash $(VERSION) $(REGISTRY) $(DEFAULT_CHANNEL) $(RELEASE_VERSION) "$(BOM)"
 
 ##@ Image operations
 
