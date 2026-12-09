@@ -115,7 +115,7 @@ var _ = BeforeSuite(func() {
 	By("force second scheduler Pod to pull image")
 	schedImage := fmt.Sprintf("%s/%s:%s",
 		itConfig.Scheduler.Repository, itConfig.Scheduler.Image, itConfig.Scheduler.Version)
-	testutil.ForcePullLatestSchedulerImage(ctx, k8sClientset, schedImage)
+	testutil.ForcePullLatestSchedulerImage(ctx, k8sClientset, schedImage, nodeNames)
 })
 
 var _ = AfterSuite(func(ctx SpecContext) {
