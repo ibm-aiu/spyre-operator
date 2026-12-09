@@ -31,18 +31,8 @@ const (
 // ForcePullLatestSchedulerImage creates a Pod in "openshift-secondary-scheduler-operator" namespace to force-pull scheduler image on all of
 // control-plane nodes.
 // note: This function may leave puller Pods, and therefore caller must use CleanupForcePullPods() in DeferCleanup().
-func ForcePullLatestSchedulerImage(ctx context.Context, k8sClientset *kubernetes.Clientset, schedImage string) {
-	nodes, err := k8sClientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{
-		LabelSelector: "node-role.kubernetes.io/worker",
-	})
-	Expect(err).To(BeNil())
-
-	for _, node := range nodes.Items {
-		if !IsNodeReady(node) {
-			_, err = fmt.Fprintf(GinkgoWriter, "Skip pulling secondary scheduler image on %s: NotReady\n", node.Name)
-			Expect(err).To(BeNil())
-			continue
-		}
+func ForcePullLatestSchedulerImage(ctx context.Context, k8sClientset *kubernetes.Clientset, schedImage string, nodeNames []string) {
+	for _, nodeName := range nodeNames {
 		pod := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{
 				GenerateName: "force-sched-image-puller-",
@@ -61,7 +51,7 @@ func ForcePullLatestSchedulerImage(ctx context.Context, k8sClientset *kubernetes
 					},
 				},
 				NodeSelector: map[string]string{
-					"kubernetes.io/hostname": node.Name,
+					"kubernetes.io/hostname": nodeName,
 				},
 				RestartPolicy: corev1.RestartPolicyNever,
 			},
@@ -78,7 +68,7 @@ func ForcePullLatestSchedulerImage(ctx context.Context, k8sClientset *kubernetes
 
 		g.Expect(err).To(BeNil())
 		// not equal but grater than - because old Pod may remain.
-		g.Expect(len(pods.Items)).Should(BeNumerically(">=", len(nodes.Items)))
+		g.Expect(len(pods.Items)).Should(BeNumerically(">=", len(nodeNames)))
 
 		for _, pod := range pods.Items {
 			message := getPodMessage(pod)
