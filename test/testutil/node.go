@@ -32,24 +32,24 @@ const (
 
 func GetWorkerNodeNames(ctx context.Context, k8sClientset *kubernetes.Clientset) []string {
 	nodeNames := make([]string, 0)
-	nodeList, err := k8sClientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-	Expect(err).To(BeNil())
-	Expect(nodeList).ToNot(BeNil())
-	Expect(nodeList.Items).ToNot(BeEmpty())
-	for _, node := range nodeList.Items {
+	nodes, err := k8sClientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{
 		// in a crc (openshift local) cluster the node is
 		// both a master and worker
-		if _, ok := node.Labels[workerNodeLabel]; ok {
-			if !IsNodeReady(node) {
-				_, err = fmt.Fprintf(GinkgoWriter, "Skip adding %s on GetWorkerNodeNames: NotReady\n", node.Name)
-				Expect(err).To(BeNil())
-				continue
-			}
-			nodeNames = append(nodeNames, node.Name)
+		LabelSelector: workerNodeLabel,
+	})
+	Expect(err).To(BeNil())
+
+	for _, node := range nodes.Items {
+		if !IsNodeReady(node) {
+			_, err = fmt.Fprintf(GinkgoWriter, "Skip adding %s on GetWorkerNodeNames: NotReady or Unschedulable\n", node.Name)
+			Expect(err).To(BeNil())
+			continue
 		}
+		nodeNames = append(nodeNames, node.Name)
 	}
 	return nodeNames
 }
+
 func isCRC(ctx context.Context, k8sClientset *kubernetes.Clientset) bool {
 	nodesNames := GetWorkerNodeNames(ctx, k8sClientset)
 	if len(nodesNames) == 1 && nodesNames[0] == "crc" {
@@ -152,6 +152,9 @@ func ExpectNodeServesSpyrePF(ctx context.Context, k8sClientset *kubernetes.Clien
 }
 
 func IsNodeReady(node v1.Node) bool {
+	if node.Spec.Unschedulable {
+		return false
+	}
 	for _, cond := range node.Status.Conditions {
 		if cond.Type == v1.NodeReady {
 			return cond.Status == v1.ConditionTrue
