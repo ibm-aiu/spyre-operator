@@ -91,6 +91,38 @@ function bundle_exists_in_template() {
 	done
 	echo ${bundle_exists}
 }
+# Detect the channels (candidate/stable) the bundle belongs to.
+# STABLE/CANDIDATE values explicitly set by the caller are always kept. Otherwise, in order:
+#   1. CHANNELS (comma separated, same value passed to "operator-sdk generate bundle --channels"):
+#        *candidate* -> candidate, *stable* -> stable
+#   2. the bundle image tag:
+#        X.Y.Z-rc.N -> candidate, X.Y.Z -> stable
+#   3. if the image has no tag, VERSION is used in place of the tag
+function detect_channel_type() {
+	local detected_candidate="false"
+	local detected_stable="false"
+
+	if [[ -n ${CHANNELS:-} ]]; then
+		[[ ${CHANNELS} == *candidate* ]] && detected_candidate="true"
+		[[ ${CHANNELS} == *stable* ]] && detected_stable="true"
+	else
+		local ver="${BUNDLE_IMG##*:}" # extract tag from image:tag
+		# no tag present (e.g. registry:5000/repo or repo@digest): fall back to the current version
+		if [[ ${ver} == "${BUNDLE_IMG}" || ${ver} == */* ]]; then
+			ver=""
+		fi
+		ver="${ver:-${CURRENT_VERSION}}"
+
+		if [[ ${ver} =~ -rc\.[0-9]+ ]]; then
+			detected_candidate="true"
+		elif [[ ${ver} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+			detected_stable="true"
+		fi
+	fi
+	CANDIDATE=${CANDIDATE:-${detected_candidate}}
+	STABLE=${STABLE:-${detected_stable}}
+}
+
 # Add the current bundle into the fbc template
 function add_bundle() {
 	if [[ "false" == $(bundle_exists_in_template ".Fast.Bundles[].Image") ]]; then
@@ -143,10 +175,9 @@ case $action in
 	create_template
 	;;
 "add_bundle")
-	STABLE=${STABLE:-false}
-	CANDIDATE=${CANDIDATE:-false}
 	BUNDLE_IMG=${2:-}
 	[ -z "${BUNDLE_IMG}" ] && echo "Please provide a bundle image." && exit 1
+	detect_channel_type
 	add_bundle
 	;;
 "update_fbc")
