@@ -25,6 +25,7 @@ import (
 	promv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -1899,6 +1900,108 @@ func (obj *SecondaryScheduler) TransformByPolicy(scheme *runtime.Scheme,
 	obj.loadedObj.Spec.SchedulerImage = image
 	obj.loadedObj.Spec.LogLevel = schedulerLogLevel(cluster.GetLogLevel())
 	return nil
+}
+
+func (obj *SecondaryScheduler) Ready(ctx context.Context, k8sClient client.Client) bool {
+	logger := log.FromContext(ctx)
+
+	// Fetch the secondary-scheduler Deployment
+	deploy := &appsv1.Deployment{}
+	namespacedName := types.NamespacedName{
+		Name:      "secondary-scheduler",
+		Namespace: obj.loadedObj.Namespace,
+	}
+	if err := k8sClient.Get(ctx, namespacedName, deploy); err != nil {
+		logger.Info("failed to get secondary-scheduler deployment", "namespace", obj.loadedObj.Namespace, "error", err)
+		return false
+	}
+
+	// The deployment itself must be ready
+	if deploy.Status.UnavailableReplicas != 0 || deploy.Status.AvailableReplicas == 0 {
+		logger.Info("secondary-scheduler deployment is not fully available yet", "namespace", obj.loadedObj.Namespace)
+		return false
+	}
+
+	// Parse leader election parameters from Deployment
+	var leaderElect bool
+	var leaseName string
+	var leaseNamespace string
+
+	for _, container := range deploy.Spec.Template.Spec.Containers {
+		for _, arg := range append(container.Command, container.Args...) {
+			switch {
+			case strings.HasPrefix(arg, "--leader-elect="):
+				leaderElect = strings.TrimPrefix(arg, "--leader-elect=") == spyreconst.TRUE
+			case arg == "--leader-elect":
+				leaderElect = true
+			case strings.HasPrefix(arg, "--leader-elect-resource-name="):
+				leaseName = strings.TrimPrefix(arg, "--leader-elect-resource-name=")
+			case strings.HasPrefix(arg, "--leader-elect-resource-namespace="):
+				leaseNamespace = strings.TrimPrefix(arg, "--leader-elect-resource-namespace=")
+			}
+		}
+	}
+
+	// If leader election/lease is not present, or if leaseName/leaseNamespace are not explicitly provided, we skip the lease check
+	if !leaderElect || leaseName == "" || leaseNamespace == "" {
+		return true
+	}
+
+	// Fetch the lease
+	lease := &coordinationv1.Lease{}
+	key := types.NamespacedName{Name: leaseName, Namespace: leaseNamespace}
+	if err := k8sClient.Get(ctx, key, lease); err != nil {
+		logger.Info("failed to get lease for secondary-scheduler",
+			"name", leaseName, "namespace", leaseNamespace, "error", err)
+		return false
+	}
+
+	if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity == "" {
+		logger.Info("secondary-scheduler lease has no holder", "name", leaseName, "namespace", leaseNamespace)
+		return false
+	}
+	holder := *lease.Spec.HolderIdentity
+
+	if lease.Spec.RenewTime == nil {
+		logger.Info("secondary-scheduler lease has not been renewed", "name", leaseName, "namespace", leaseNamespace)
+		return false
+	}
+
+	leaseDuration := 137 * time.Second
+	if lease.Spec.LeaseDurationSeconds != nil {
+		leaseDuration = time.Duration(*lease.Spec.LeaseDurationSeconds) * time.Second
+	}
+
+	if time.Since(lease.Spec.RenewTime.Time) >= leaseDuration {
+		logger.Info("secondary-scheduler lease held has expired",
+			"name", leaseName, "namespace", leaseNamespace, "holder", holder, "renewTime", lease.Spec.RenewTime.Time)
+		return false
+	}
+
+	// Verify the holder is a running pod in the scheduler namespace
+	podList := &corev1.PodList{}
+	if err := k8sClient.List(ctx, podList,
+		client.InNamespace(obj.loadedObj.Namespace)); err != nil {
+		logger.Info("failed to list pods to verify lease holder",
+			"namespace", obj.loadedObj.Namespace, "error", err)
+		return false
+	}
+
+	holderIsRunningPod := false
+	for _, pod := range podList.Items {
+		if pod.Status.Phase == corev1.PodRunning && strings.HasPrefix(holder, pod.Name+"_") {
+			holderIsRunningPod = true
+			break
+		}
+	}
+
+	if !holderIsRunningPod {
+		logger.Info("secondary-scheduler lease holder is not a running pod",
+			"holder", holder, "namespace", obj.loadedObj.Namespace)
+		return false
+	}
+
+	return true
 }
 
 func replaceWithNamespace(content string, namespace string) string {
