@@ -12,13 +12,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	spyrev1alpha1 "github.com/ibm-aiu/spyre-operator/api/v1alpha1"
 	spyreconst "github.com/ibm-aiu/spyre-operator/const"
 	. "github.com/ibm-aiu/spyre-operator/internal/state"
 	spyreerr "github.com/ibm-aiu/spyre-operator/pkg/errors"
+	secondschedv1 "github.com/openshift/secondary-scheduler-operator/pkg/apis/secondaryscheduler/v1"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	resourcev1 "k8s.io/api/resource/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -505,6 +508,174 @@ var _ = Describe("ControlledObject", Ordered, func() {
 				"ValidatingAdmissionPolicyBinding", "block-restricted-device-classes-binding"),
 		)
 
+	})
+
+	Context("SecondaryScheduler.Ready", func() {
+		var controlledObj ControlledObject
+		var scheduler *secondschedv1.SecondaryScheduler
+		const ns = "openshift-secondary-scheduler-operator"
+
+		BeforeEach(func() {
+			nsObj := &corev1.Namespace{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: ns,
+				},
+			}
+			_ = K8sClient.Create(ctx, nsObj)
+
+			scheduler = &secondschedv1.SecondaryScheduler{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "cluster",
+					Namespace: ns,
+				},
+				Spec: secondschedv1.SecondarySchedulerSpec{
+					SchedulerConfig: "secondary-scheduler-config",
+				},
+			}
+			var err error
+			controlledObj, err = NewControlledObject(ctx, "SecondaryScheduler", ns, scheduler)
+			Expect(err).To(BeNil())
+		})
+
+		AfterEach(func() {
+			// clean up deployment
+			deploy := &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "secondary-scheduler",
+					Namespace: ns,
+				},
+			}
+			_ = K8sClient.Delete(ctx, deploy)
+
+			// clean up lease
+			lease := &coordinationv1.Lease{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "secondary-scheduler",
+					Namespace: ns,
+				},
+			}
+			_ = K8sClient.Delete(ctx, lease)
+
+			// clean up pods
+			podList := &corev1.PodList{}
+			if err := K8sClient.List(ctx, podList, client.InNamespace(ns)); err == nil {
+				for _, pod := range podList.Items {
+					_ = K8sClient.Delete(ctx, &pod)
+				}
+			}
+		})
+
+		DescribeTable("evaluates readiness correctly",
+			func(deployExists bool, available bool, args []string, createLease bool, leaseHasHolder bool, createPod bool, podRunning bool, leaseExpired bool, expectedReady bool) {
+				if deployExists {
+					deploy := &appsv1.Deployment{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      "secondary-scheduler",
+							Namespace: ns,
+						},
+						Spec: appsv1.DeploymentSpec{
+							Selector: &metav1.LabelSelector{
+								MatchLabels: map[string]string{"app": "secondary-scheduler"},
+							},
+							Template: corev1.PodTemplateSpec{
+								ObjectMeta: metav1.ObjectMeta{
+									Labels: map[string]string{"app": "secondary-scheduler"},
+								},
+								Spec: corev1.PodSpec{
+									Containers: []corev1.Container{
+										{
+											Name:  "secondary-scheduler",
+											Image: "quay.io/ibm-aiu/spyre-scheduler:latest",
+											Args:  args,
+										},
+									},
+								},
+							},
+						},
+					}
+					Expect(K8sClient.Create(ctx, deploy)).To(Succeed())
+
+					if available {
+						deploy.Status.Replicas = 1
+						deploy.Status.ReadyReplicas = 1
+						deploy.Status.UnavailableReplicas = 0
+						deploy.Status.AvailableReplicas = 1
+					} else {
+						deploy.Status.Replicas = 1
+						deploy.Status.ReadyReplicas = 0
+						deploy.Status.UnavailableReplicas = 1
+						deploy.Status.AvailableReplicas = 0
+					}
+					Expect(K8sClient.Status().Update(ctx, deploy)).To(Succeed())
+				}
+
+				if createPod {
+					pod := &corev1.Pod{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      "scheduler-pod-12345",
+							Namespace: ns,
+						},
+						Spec: corev1.PodSpec{
+							Containers: []corev1.Container{
+								{
+									Name:  "scheduler",
+									Image: "quay.io/ibm-aiu/spyre-scheduler:latest",
+								},
+							},
+						},
+					}
+					Expect(K8sClient.Create(ctx, pod)).To(Succeed())
+					if podRunning {
+						pod.Status.Phase = corev1.PodRunning
+					} else {
+						pod.Status.Phase = corev1.PodFailed
+					}
+					Expect(K8sClient.Status().Update(ctx, pod)).To(Succeed())
+				}
+
+				if createLease {
+					holder := "scheduler-pod-12345_some-uid"
+					leaseDurationSeconds := int32(137)
+					var now metav1.MicroTime
+					if leaseExpired {
+						now = metav1.NewMicroTime(time.Now().Add(-10 * time.Minute))
+					} else {
+						now = metav1.NewMicroTime(time.Now())
+					}
+
+					lease := &coordinationv1.Lease{
+						ObjectMeta: metav1.ObjectMeta{
+							Name:      "secondary-scheduler",
+							Namespace: ns,
+						},
+					}
+					if leaseHasHolder {
+						lease.Spec = coordinationv1.LeaseSpec{
+							HolderIdentity:       &holder,
+							LeaseDurationSeconds: &leaseDurationSeconds,
+							RenewTime:            &now,
+						}
+					}
+					Expect(K8sClient.Create(ctx, lease)).To(Succeed())
+				}
+
+				Expect(controlledObj.Ready(ctx, K8sClient)).To(Equal(expectedReady))
+			},
+			Entry("returns false when deployment does not exist",
+				false, false, nil, false, false, false, false, false, false),
+			Entry("returns false when deployment is not fully available",
+				true, false, nil, false, false, false, false, false, false),
+			Entry("returns true when deployment is ready and leader election is disabled",
+				true, true, []string{"--leader-elect=false"}, false, false, false, false, false, true),
+			Entry("returns false when leader election is enabled but lease does not exist",
+				true, true, []string{"--leader-elect=true", "--leader-elect-resource-name=secondary-scheduler", "--leader-elect-resource-namespace=openshift-secondary-scheduler-operator"}, false, false, false, false, false, false),
+			Entry("returns false when lease exists but has no holder",
+				true, true, []string{"--leader-elect=true", "--leader-elect-resource-name=secondary-scheduler", "--leader-elect-resource-namespace=openshift-secondary-scheduler-operator"}, true, false, false, false, false, false),
+			Entry("skips the lease check and returns true when leader election is enabled but no explicit lease name/namespace is specified",
+				true, true, []string{"--leader-elect=true"}, false, false, false, false, false, true),
+			Entry("returns true when deployment is ready, leader election is enabled, lease is active and owned by a running pod",
+				true, true, []string{"--leader-elect=true", "--leader-elect-resource-name=secondary-scheduler", "--leader-elect-resource-namespace=openshift-secondary-scheduler-operator"}, true, true, true, true, false, true),
+		)
 	})
 
 })

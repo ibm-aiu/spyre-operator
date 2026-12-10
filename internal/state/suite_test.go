@@ -16,14 +16,11 @@ import (
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 
-	certmanagerv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	spyrev1alpha1 "github.com/ibm-aiu/spyre-operator/api/v1alpha1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	secv1 "github.com/openshift/api/security/v1"
-	nfdv1alpha1 "github.com/openshift/cluster-nfd-operator/api/v1alpha1"
 	"go.uber.org/zap/zapcore"
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -75,18 +72,12 @@ var _ = BeforeSuite(func() {
 	Expect(err).NotTo(HaveOccurred())
 	Expect(Cfg).NotTo(BeNil())
 	testScheme := runtime.NewScheme()
+	err = clientgoscheme.AddToScheme(testScheme)
+	Expect(err).NotTo(HaveOccurred())
 	err = spyrev1alpha1.AddToScheme(testScheme)
 	Expect(err).NotTo(HaveOccurred())
-	err = corev1.AddToScheme(testScheme)
+	err = InitializeScheme(testScheme)
 	Expect(err).NotTo(HaveOccurred())
-	err = secv1.AddToScheme(testScheme)
-	Expect(err).NotTo(HaveOccurred())
-	err = appsv1.AddToScheme(testScheme)
-	Expect(err).NotTo(HaveOccurred())
-	err = nfdv1alpha1.AddToScheme(testScheme)
-	Expect(err).To(BeNil())
-	err = certmanagerv1.AddToScheme(testScheme)
-	Expect(err).To(BeNil())
 	K8sClient, err = client.New(Cfg, client.Options{Scheme: testScheme})
 	Expect(err).NotTo(HaveOccurred())
 	Expect(K8sClient).NotTo(BeNil())
