@@ -350,7 +350,7 @@ var _ = Describe("ControlledComponent", Ordered, func() {
 		})
 
 		DescribeTable("can apply num of spyre cards at transform",
-			func(interfaces []spyrev1alpha1.SpyreInterface, expectLimits bool) {
+			func(interfaces []spyrev1alpha1.SpyreInterface, expectLimits bool, expectTransformError bool) {
 				stateName := "state-plugin-components"
 				nodeNames := []string{"node1", "node2"}
 
@@ -361,6 +361,7 @@ var _ = Describe("ControlledComponent", Ordered, func() {
 							Name: n,
 							Labels: map[string]string{
 								"node-role.kubernetes.io/worker": "",
+								"node-role.kubernetes.io/vf":     "",
 							},
 						},
 					}
@@ -369,6 +370,13 @@ var _ = Describe("ControlledComponent", Ordered, func() {
 						opt := &client.CreateOptions{}
 						err = K8sClient.Create(ctx, node, opt)
 						Expect(err).To(BeNil())
+					} else if _, ok := node.Labels[spyreconst.VfNodeRoleLabelKey]; !ok {
+						// the Node may have been created by another test without the VF role
+						if node.Labels == nil {
+							node.Labels = map[string]string{}
+						}
+						node.Labels[spyreconst.VfNodeRoleLabelKey] = ""
+						Expect(K8sClient.Update(ctx, node)).To(Succeed())
 					}
 
 					// The number of the requested devices follows the cards in SpyreNodeState, not the capacity.
@@ -402,8 +410,12 @@ var _ = Describe("ControlledComponent", Ordered, func() {
 				// the pod must also tolerate the taint of the component of the later states
 				component.SetHoldTolerated([]string{spyreconst.MonitorResourceName})
 
-				// Transform must not return error in all patterns
 				err = component.Transform(cp, clusterState)
+				if expectTransformError {
+					// a VF-labeled node must have a card with the first VF: retry until it does
+					Expect(err).To(HaveOccurred())
+					return
+				}
 				Expect(err).To(BeNil())
 
 				By("creating")
@@ -436,7 +448,7 @@ var _ = Describe("ControlledComponent", Ordered, func() {
 								Expect(limit.Value()).To(Equal(int64(2)))
 							}
 						} else {
-							// Pattern 2 & 3: no limits should exist
+							// no limits should exist
 							Expect(limits).NotTo(HaveKey(corev1.ResourceName("ibm.com/spyre_pf")))
 							Expect(limits).NotTo(HaveKey(corev1.ResourceName("ibm.com/spyre_vf")))
 						}
@@ -447,12 +459,12 @@ var _ = Describe("ControlledComponent", Ordered, func() {
 				{PciAddress: "0001:01:00.0", NumVfs: 1, Vfs: []string{"0001:01:00.1"}},
 				{PciAddress: "0001:02:00.0", NumVfs: 2, Vfs: []string{"0001:02:00.1", "0001:02:00.2"}},
 				{PciAddress: "0001:03:00.0"},
-			}, true),
+			}, true, false),
 			Entry("when no card has the first VF", []spyrev1alpha1.SpyreInterface{
 				{PciAddress: "0001:01:00.0"},
 				{PciAddress: "0001:02:00.0", NumVfs: 1, Vfs: []string{"0001:02:00.2"}},
-			}, false),
-			Entry("when the node has no Spyre card", nil, false),
+			}, false, true),
+			Entry("when the node has no Spyre card", nil, false, true),
 		)
 	})
 

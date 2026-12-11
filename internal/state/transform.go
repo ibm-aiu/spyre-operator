@@ -516,10 +516,11 @@ func transformCardManagementDevicePluginResources(obj *appsv1.DaemonSet, cluster
 	}
 	n := countCardsWithFirstVf(nodeState)
 	if n == 0 {
-		// No device is requested, in the same way as when the node has no PF capacity. This is not an
-		// error: the node may have no Spyre card, and an error here would block the card management
-		// on all the other nodes.
-		return nil
+		// Card management is deployed only to the nodes labeled as VF-enabled, so a node without any
+		// card with the first VF is inconsistent. It is expected to be resolved eventually (e.g., VFs
+		// are being created, or SpyreNodeState is not updated yet): return an error to retry.
+		return fmt.Errorf("failed to transform cardmgmt: node %s is labeled %s but has no card with the first VF",
+			nodeName, spyreconst.VfNodeRoleLabelKey)
 	}
 	q := *resource.NewQuantity(int64(n), resource.DecimalSI)
 	m := map[corev1.ResourceName]resource.Quantity{

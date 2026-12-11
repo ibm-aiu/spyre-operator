@@ -755,24 +755,29 @@ var _ = Describe("Transform", func() {
 				Expect(err.Error()).To(ContainSubstring("SpyreNodeState"))
 			})
 
-			// A SpyreNodeState exists for every node, so a node without Spyre card, or without the first VF,
-			// must not be an error: it would block the card management on all the other nodes.
-			It("requests no device without an error when no card has the first VF", func() {
-				ctx := context.Background()
-				nodeState := &spyrev1alpha1.SpyreNodeState{
-					ObjectMeta: metav1.ObjectMeta{Name: nodeName},
-					Spec: spyrev1alpha1.SpyreNodeStateSpec{
-						NodeName:        nodeName,
-						SpyreInterfaces: []spyrev1alpha1.SpyreInterface{{PciAddress: "0001:02:00.0"}},
-					},
-				}
-				Expect(StateClient.Create(ctx, nodeState)).To(Succeed())
-				DeferCleanup(func() { Expect(StateClient.Delete(ctx, nodeState)).To(Succeed()) })
+			// Card management is deployed only to the VF-labeled nodes, so a node without a card that has
+			// the first VF is inconsistent. It must be an error so that the reconciliation is retried.
+			DescribeTable("returns an error when no card has the first VF",
+				func(interfaces []spyrev1alpha1.SpyreInterface) {
+					ctx := context.Background()
+					nodeState := &spyrev1alpha1.SpyreNodeState{
+						ObjectMeta: metav1.ObjectMeta{Name: nodeName},
+						Spec: spyrev1alpha1.SpyreNodeStateSpec{
+							NodeName:        nodeName,
+							SpyreInterfaces: interfaces,
+						},
+					}
+					Expect(StateClient.Create(ctx, nodeState)).To(Succeed())
+					DeferCleanup(func() { Expect(StateClient.Delete(ctx, nodeState)).To(Succeed()) })
 
-				ds := newCardMgmtDaemonset()
-				Expect(TransformCardManagement(ds, &cardMgmtCp, NewClusterStateWithClient(StateClient), false)).To(Succeed())
-				Expect(ds.Spec.Template.Spec.Containers[0].Resources.Limits).To(BeEmpty())
-			})
+					ds := newCardMgmtDaemonset()
+					err := TransformCardManagement(ds, &cardMgmtCp, NewClusterStateWithClient(StateClient), false)
+					Expect(err).To(HaveOccurred())
+					Expect(err.Error()).To(ContainSubstring("node-role.kubernetes.io/vf"))
+				},
+				Entry("the PF has no VF", []spyrev1alpha1.SpyreInterface{{PciAddress: "0001:02:00.0"}}),
+				Entry("the node has no Spyre card", nil),
+			)
 		})
 
 		Context("spyreFilter regex", func() {

@@ -22,8 +22,11 @@ const (
 
 	// label keys
 	// CommonSpyreLabelKey: operator-applied when NFD detects card (or pseudo mode). Used by DaemonSets to schedule.
-	CommonSpyreLabelKey    = "ibm.com/spyre.present"
-	SpyreNodeRoleLabelKey  = "node-role.kubernetes.io/spyre" // admin-applied for MachineConfig/MCP; operator does not set this
+	CommonSpyreLabelKey   = "ibm.com/spyre.present"
+	SpyreNodeRoleLabelKey = "node-role.kubernetes.io/spyre" // admin-applied for MachineConfig/MCP; operator does not set this
+	// VfNodeRoleLabelKey marks a node whose Spyre cards are VF-enabled (admin-applied, e.g. via MCP).
+	// Only such nodes are managed by card management; PF-only nodes in a mixed cluster are left alone.
+	VfNodeRoleLabelKey     = "node-role.kubernetes.io/vf"
 	SpyreProductLabelKey   = "ibm.com/spyre.product"
 	SpyreCountLabelKey     = "ibm.com/spyre.count"
 	SpyreMachineLabelKey   = "ibm.com/spyre.machine"

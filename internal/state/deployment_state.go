@@ -95,9 +95,11 @@ func generatePerNodeCardMgmtManifest(ctx context.Context, k8sClient client.Clien
 
 	// prepare node list
 	nodeList := &corev1.NodeList{}
-	err = k8sClient.List(ctx, nodeList, client.MatchingLabels{"node-role.kubernetes.io/worker": ""})
+	// Card management is deployed only to the VF-enabled nodes. A PF-only node of a mixed cluster
+	// is not managed, so that its PFs remain available to user Pods.
+	err = k8sClient.List(ctx, nodeList, client.HasLabels{spyreconst.VfNodeRoleLabelKey})
 	if err != nil {
-		return fmt.Errorf("failed to enumerate worker nodes: %w", err)
+		return fmt.Errorf("failed to enumerate VF nodes: %w", err)
 	}
 
 	for _, file := range files {
