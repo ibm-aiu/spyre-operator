@@ -17,23 +17,32 @@ import (
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 )
 
-// These tests evaluate the CEL in 0530_validatingadmissionpolicy.yaml against
-// sample objects, without a cluster. A standard CEL environment is used with
-// `object` declared as dyn, so the Kubernetes CEL extensions are not available
-// and type checking is looser than in the real admission plugin.
-var _ = Describe("block-restricted-device-classes policy", func() {
+// These tests evaluate the CEL in 0530_validatingadmissionpolicy_claim.yaml and
+// 0531_validatingadmissionpolicy_template.yaml against sample objects, without
+// a cluster. A standard CEL environment is used with `object` declared as dyn,
+// so the Kubernetes CEL extensions are not available and type checking is
+// looser than in the real admission plugin.
+var _ = Describe("block-restricted-device-classes policies", func() {
 	var (
-		env    *cel.Env
-		policy *admissionv1.ValidatingAdmissionPolicy
+		env            *cel.Env
+		claimPolicy    *admissionv1.ValidatingAdmissionPolicy
+		templatePolicy *admissionv1.ValidatingAdmissionPolicy
 	)
 
 	BeforeEach(func() {
-		objPath := filepath.Join(AssetsPath, "state-core-components", "dra-driver-spyre",
-			"0530_validatingadmissionpolicy.yaml")
-		runtimeObj, _, err := DecodeFromFile(StateScheme, objPath)
+		claimPath := filepath.Join(AssetsPath, "state-core-components", "dra-driver-spyre",
+			"0530_validatingadmissionpolicy_claim.yaml")
+		runtimeObj, _, err := DecodeFromFile(StateScheme, claimPath)
 		Expect(err).To(BeNil())
 		var ok bool
-		policy, ok = runtimeObj.(*admissionv1.ValidatingAdmissionPolicy)
+		claimPolicy, ok = runtimeObj.(*admissionv1.ValidatingAdmissionPolicy)
+		Expect(ok).To(BeTrue())
+
+		templatePath := filepath.Join(AssetsPath, "state-core-components", "dra-driver-spyre",
+			"0531_validatingadmissionpolicy_template.yaml")
+		runtimeObj, _, err = DecodeFromFile(StateScheme, templatePath)
+		Expect(err).To(BeNil())
+		templatePolicy, ok = runtimeObj.(*admissionv1.ValidatingAdmissionPolicy)
 		Expect(ok).To(BeTrue())
 
 		env, err = cel.NewEnv(
@@ -53,7 +62,7 @@ var _ = Describe("block-restricted-device-classes policy", func() {
 	}
 
 	// allowed returns whether every validation of the policy passes for obj.
-	allowed := func(obj map[string]any) bool {
+	allowed := func(policy *admissionv1.ValidatingAdmissionPolicy, obj map[string]any) bool {
 		vars := map[string]any{"object": obj}
 		for _, validation := range policy.Spec.Validations {
 			ok, isBool := eval(validation.Expression, vars).(bool)
@@ -77,8 +86,7 @@ var _ = Describe("block-restricted-device-classes policy", func() {
 			"spec": map[string]any{"spec": map[string]any{"devices": map[string]any{"requests": requests}}},
 		}
 	}
-	// request shapes: v1beta1 (flat), v1 (exactly), v1 (firstAvailable)
-	flat := func(class string) any { return map[string]any{"name": "r", "deviceClassName": class} }
+	// request shapes: v1 (exactly), v1 (firstAvailable)
 	exactly := func(class string) any {
 		return map[string]any{"name": "r", "exactly": map[string]any{"deviceClassName": class}}
 	}
@@ -90,30 +98,37 @@ var _ = Describe("block-restricted-device-classes policy", func() {
 		return map[string]any{"name": "r", "firstAvailable": subs}
 	}
 
-	DescribeTable("evaluates ResourceClaim and ResourceClaimTemplate",
+	DescribeTable("evaluates ResourceClaim policy",
 		func(obj map[string]any, expected bool) {
-			Expect(allowed(obj)).To(Equal(expected))
+			Expect(allowed(claimPolicy, obj)).To(Equal(expected))
 		},
 		// allowed
-		Entry("claim: regular class (flat)", claim(flat("spyre-pf")), true),
 		Entry("claim: regular class (exactly)", claim(exactly("spyre-vf")), true),
 		Entry("claim: regular classes (firstAvailable)", claim(firstAvailable("spyre-pf", "spyre-vf")), true),
 		Entry("claim: no devices", map[string]any{"kind": "ResourceClaim", "spec": map[string]any{}}, true),
 		Entry("claim: no requests",
 			map[string]any{"kind": "ResourceClaim", "spec": map[string]any{"devices": map[string]any{}}}, true),
-		Entry("template: regular class (exactly)", template(exactly("spyre-pf")), true),
-		Entry("template: no devices",
-			map[string]any{"kind": "ResourceClaimTemplate", "spec": map[string]any{"spec": map[string]any{}}}, true),
 		// denied
-		Entry("claim: managed-pf (flat)", claim(flat("spyre-managed-pf")), false),
+		Entry("claim: managed-pf (exactly)", claim(exactly("spyre-managed-pf")), false),
 		Entry("claim: managed-vf (exactly)", claim(exactly("spyre-managed-vf")), false),
 		Entry("claim: managed in firstAvailable (2nd)",
 			claim(firstAvailable("spyre-pf", "spyre-managed-pf")), false),
 		Entry("claim: managed among several requests",
 			claim(exactly("spyre-pf"), exactly("spyre-managed-vf")), false),
-		Entry("template: managed-pf (flat)", template(flat("spyre-managed-pf")), false),
+	)
+
+	DescribeTable("evaluates ResourceClaimTemplate policy",
+		func(obj map[string]any, expected bool) {
+			Expect(allowed(templatePolicy, obj)).To(Equal(expected))
+		},
+		// allowed
+		Entry("template: regular class (exactly)", template(exactly("spyre-pf")), true),
+		Entry("template: no devices",
+			map[string]any{"kind": "ResourceClaimTemplate", "spec": map[string]any{"spec": map[string]any{}}}, true),
+		// denied
+		Entry("template: managed-pf (exactly)", template(exactly("spyre-managed-pf")), false),
 		Entry("template: managed-vf (exactly)", template(exactly("spyre-managed-vf")), false),
 		Entry("template: managed in firstAvailable",
-			template(firstAvailable("spyre-vf", "spyre-managed-vf")), false),
+			template(firstAvailable("spyre-vf", "spyre-managed-pf")), false),
 	)
 })

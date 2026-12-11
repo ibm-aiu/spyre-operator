@@ -1,15 +1,15 @@
 # Copyright (c) 2025, 2026 IBM Corp.
 # SPDX-License-Identifier: Apache-2.0
 
-# Bind the block-restricted-device-classes policy to deny requests in all
+# Bind the block-restricted-device-classes-template policy to deny requests in all
 # namespaces other than the operator namespace.
 
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
-  name: block-restricted-device-classes-binding
+  name: block-restricted-device-classes-template-binding
 spec:
-  policyName: block-restricted-device-classes
+  policyName: block-restricted-device-classes-template
   validationActions: [Deny]
   matchResources:
     namespaceSelector:
