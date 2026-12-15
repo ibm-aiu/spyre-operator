@@ -6,7 +6,7 @@ metadata:
   name: spyre-operator
   namespace: spyre-operator
 spec:
-  channel: "fast-v1.5"
+  channel: "fast-v1.6"
   name: spyre-operator
   source: ibm-spyre-operators
   sourceNamespace: openshift-marketplace
