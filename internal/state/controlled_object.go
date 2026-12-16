@@ -25,6 +25,7 @@ import (
 	promv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -1899,6 +1900,131 @@ func (obj *SecondaryScheduler) TransformByPolicy(scheme *runtime.Scheme,
 	obj.loadedObj.Spec.SchedulerImage = image
 	obj.loadedObj.Spec.LogLevel = schedulerLogLevel(cluster.GetLogLevel())
 	return nil
+}
+
+const (
+	secondarySchedulerDeploymentName = "secondary-scheduler"
+	// defaultLeaseDuration is used when the Lease does not specify leaseDurationSeconds.
+	defaultLeaseDuration = 137 * time.Second
+)
+
+// leaderElectionConfig holds the leader election flags parsed from the secondary-scheduler Deployment.
+type leaderElectionConfig struct {
+	enabled        bool
+	leaseName      string
+	leaseNamespace string
+}
+
+// explicitLease returns true if leader election is enabled and the lease is explicitly named.
+func (c leaderElectionConfig) explicitLease() bool {
+	return c.enabled && c.leaseName != "" && c.leaseNamespace != ""
+}
+
+// parseLeaderElection reads the leader election flags from the Deployment's container command and args.
+func parseLeaderElection(deploy *appsv1.Deployment) leaderElectionConfig {
+	var cfg leaderElectionConfig
+	for _, container := range deploy.Spec.Template.Spec.Containers {
+		// slices.Concat allocates a new slice, so the Deployment's own slices are never modified.
+		for _, arg := range slices.Concat(container.Command, container.Args) {
+			switch {
+			case strings.HasPrefix(arg, "--leader-elect="):
+				cfg.enabled = strings.TrimPrefix(arg, "--leader-elect=") == spyreconst.TRUE
+			case arg == "--leader-elect":
+				cfg.enabled = true
+			case strings.HasPrefix(arg, "--leader-elect-resource-name="):
+				cfg.leaseName = strings.TrimPrefix(arg, "--leader-elect-resource-name=")
+			case strings.HasPrefix(arg, "--leader-elect-resource-namespace="):
+				cfg.leaseNamespace = strings.TrimPrefix(arg, "--leader-elect-resource-namespace=")
+			}
+		}
+	}
+	return cfg
+}
+
+// activeLeaseHolder returns the holder identity of the lease if the lease exists,
+// has a holder, and has been renewed within its lease duration.
+func activeLeaseHolder(ctx context.Context, k8sClient client.Client, name, namespace string) (string, bool) {
+	logger := log.FromContext(ctx)
+
+	lease := &coordinationv1.Lease{}
+	if err := k8sClient.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, lease); err != nil {
+		logger.Info("failed to get lease for secondary-scheduler", "name", name, "namespace", namespace, "error", err)
+		return "", false
+	}
+
+	if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity == "" {
+		logger.Info("secondary-scheduler lease has no holder", "name", name, "namespace", namespace)
+		return "", false
+	}
+	holder := *lease.Spec.HolderIdentity
+
+	if lease.Spec.RenewTime == nil {
+		logger.Info("secondary-scheduler lease has not been renewed", "name", name, "namespace", namespace)
+		return "", false
+	}
+
+	leaseDuration := defaultLeaseDuration
+	if lease.Spec.LeaseDurationSeconds != nil {
+		leaseDuration = time.Duration(*lease.Spec.LeaseDurationSeconds) * time.Second
+	}
+	if time.Since(lease.Spec.RenewTime.Time) >= leaseDuration {
+		logger.Info("secondary-scheduler lease held has expired",
+			"name", name, "namespace", namespace, "holder", holder, "renewTime", lease.Spec.RenewTime.Time)
+		return "", false
+	}
+	return holder, true
+}
+
+// isRunningPodHolder returns true if the lease holder identity (<pod name>_<uid>)
+// belongs to a running pod in the namespace.
+func isRunningPodHolder(ctx context.Context, k8sClient client.Client, namespace, holder string) bool {
+	logger := log.FromContext(ctx)
+
+	podList := &corev1.PodList{}
+	if err := k8sClient.List(ctx, podList, client.InNamespace(namespace)); err != nil {
+		logger.Info("failed to list pods to verify lease holder", "namespace", namespace, "error", err)
+		return false
+	}
+
+	for _, pod := range podList.Items {
+		if pod.Status.Phase == corev1.PodRunning && strings.HasPrefix(holder, pod.Name+"_") {
+			return true
+		}
+	}
+	logger.Info("secondary-scheduler lease holder is not a running pod", "holder", holder, "namespace", namespace)
+	return false
+}
+
+// Ready returns true when the secondary-scheduler Deployment is available and, if leader election
+// is enabled with an explicit lease, the lease is held by a running scheduler pod.
+func (obj *SecondaryScheduler) Ready(ctx context.Context, k8sClient client.Client) bool {
+	logger := log.FromContext(ctx)
+	namespace := obj.loadedObj.Namespace
+
+	deploy := &appsv1.Deployment{}
+	key := types.NamespacedName{Name: secondarySchedulerDeploymentName, Namespace: namespace}
+	if err := k8sClient.Get(ctx, key, deploy); err != nil {
+		logger.Info("failed to get secondary-scheduler deployment", "namespace", namespace, "error", err)
+		return false
+	}
+
+	// The deployment itself must be ready
+	if deploy.Status.UnavailableReplicas != 0 || deploy.Status.AvailableReplicas == 0 {
+		logger.Info("secondary-scheduler deployment is not fully available yet", "namespace", namespace)
+		return false
+	}
+
+	// If leader election/lease is not present, or if leaseName/leaseNamespace are not explicitly provided, skip the lease check
+	cfg := parseLeaderElection(deploy)
+	if !cfg.explicitLease() {
+		return true
+	}
+
+	holder, ok := activeLeaseHolder(ctx, k8sClient, cfg.leaseName, cfg.leaseNamespace)
+	if !ok {
+		return false
+	}
+	return isRunningPodHolder(ctx, k8sClient, namespace, holder)
 }
 
 func replaceWithNamespace(content string, namespace string) string {
