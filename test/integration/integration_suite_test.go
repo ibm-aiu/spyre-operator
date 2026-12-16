@@ -116,6 +116,8 @@ var _ = BeforeSuite(func() {
 	schedImage := fmt.Sprintf("%s/%s:%s",
 		itConfig.Scheduler.Repository, itConfig.Scheduler.Image, itConfig.Scheduler.Version)
 	testutil.ForcePullLatestSchedulerImage(ctx, k8sClientset, schedImage)
+
+	testutil.WaitForSecondarySchedulerLeaseAcquired(ctx, k8sClientset)
 })
 
 var _ = AfterSuite(func(ctx SpecContext) {
