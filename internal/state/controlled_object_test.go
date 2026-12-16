@@ -494,15 +494,19 @@ var _ = Describe("ControlledObject", Ordered, func() {
 				case "ValidatingAdmissionPolicyBinding":
 					binding, ok := controlledObj.GetObject().(*admissionv1.ValidatingAdmissionPolicyBinding)
 					Expect(ok).To(BeTrue())
-					Expect(binding.Spec.PolicyName).To(Equal("block-restricted-device-classes"))
+					Expect(binding.Spec.PolicyName).To(HavePrefix("block-restricted-device-classes"))
 					Expect(binding.Spec.ValidationActions).To(ContainElement(admissionv1.Deny))
 					Expect(binding.Spec.MatchResources.NamespaceSelector.MatchExpressions[0].Values).To(ContainElement(OpNs))
 				}
 			},
-			Entry("ValidatingAdmissionPolicy", "0530_validatingadmissionpolicy.yaml",
-				"ValidatingAdmissionPolicy", "block-restricted-device-classes"),
-			Entry("ValidatingAdmissionPolicyBinding", "0540_validatingadmissionpolicybinding.yaml",
-				"ValidatingAdmissionPolicyBinding", "block-restricted-device-classes-binding"),
+			Entry("ValidatingAdmissionPolicy (claim)", "0530_validatingadmissionpolicy_claim.yaml",
+				"ValidatingAdmissionPolicy", "block-restricted-device-classes-claim"),
+			Entry("ValidatingAdmissionPolicy (template)", "0531_validatingadmissionpolicy_template.yaml",
+				"ValidatingAdmissionPolicy", "block-restricted-device-classes-template"),
+			Entry("ValidatingAdmissionPolicyBinding (claim)", "0540_validatingadmissionpolicybinding_claim.yaml",
+				"ValidatingAdmissionPolicyBinding", "block-restricted-device-classes-claim-binding"),
+			Entry("ValidatingAdmissionPolicyBinding (template)", "0541_validatingadmissionpolicybinding_template.yaml",
+				"ValidatingAdmissionPolicyBinding", "block-restricted-device-classes-template-binding"),
 		)
 
 	})
