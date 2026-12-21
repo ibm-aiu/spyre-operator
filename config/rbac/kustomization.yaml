@@ -18,3 +18,4 @@ resources:
 - secondary_scheduler_clusterrolebinding.yaml
 - webhook_clusterrole.yaml
 - webhook_clusterrolebinding.yaml
+- policy_manager_clusterrole.yaml

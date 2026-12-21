@@ -1,0 +1,27 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  creationTimestamp: null
+  name: spyre-policy-manager
+rules:
+- apiGroups:
+  - spyre.ibm.com
+  resources:
+  - spyrepolicyadmins
+  verbs:
+  - manage
+- apiGroups:
+  - spyre.ibm.com
+  resources:
+  - spyreclusterpolicies
+  - spyreclusterpolicies/status
+  - spyrenodestates
+  - spyrenodestates/status
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
