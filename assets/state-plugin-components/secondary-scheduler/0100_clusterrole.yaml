@@ -5,19 +5,24 @@ kind: ClusterRole
 metadata:
   name: spyre-resources
 rules:
+# The scheduler only reads the SpyreClusterPolicy and the SpyreNodeState,
+# and updates the status of the SpyreNodeState to account the reserved devices.
+# Keep this in sync with the allow list of the write guard (internal/guard).
 - apiGroups: ["spyre.ibm.com"]
   resources:
   - spyrenodestates
-  - spyrenodestates/status
   - spyreclusterpolicies
   verbs:
-  - create
-  - delete
   - get
   - list
+  - watch
+- apiGroups: ["spyre.ibm.com"]
+  resources:
+  - spyrenodestates/status
+  verbs:
+  - get
   - patch
   - update
-  - watch
 - apiGroups: ["storage.k8s.io"]
   resources:
   - volumeattachments

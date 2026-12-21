@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -29,6 +30,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
@@ -37,6 +39,7 @@ import (
 	// +kubebuilder:scaffold:imports
 	spyrev1alpha1 "github.com/ibm-aiu/spyre-operator/api/v1alpha1"
 	"github.com/ibm-aiu/spyre-operator/controllers"
+	"github.com/ibm-aiu/spyre-operator/internal/guard"
 )
 
 var (
@@ -169,6 +172,28 @@ func main() {
 	}
 	if err := mgr.AddReadyzCheck("check", healthz.Ping); err != nil {
 		setupLog.Error(err, "unable to set up ready check")
+		os.Exit(1)
+	}
+
+	// Restrict the writers of SpyreClusterPolicy and SpyreNodeState (CVE-2026-133354).
+	// A direct client is used: the guard is applied before, and independently of, the cache of the manager.
+	guardClient, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		setupLog.Error(err, "unable to create client of the write guard")
+		os.Exit(1)
+	}
+	operatorNamespace := os.Getenv("OPERATOR_NAMESPACE")
+	if operatorNamespace == "" {
+		setupLog.Error(errors.New("OPERATOR_NAMESPACE environment variable not set"), "unable to set up the write guard")
+		os.Exit(1)
+	}
+	guardConfig := guard.Config{OperatorNamespace: operatorNamespace}
+	if err := guardConfig.Validate(); err != nil {
+		setupLog.Error(err, "unable to set up the write guard")
+		os.Exit(1)
+	}
+	if err := mgr.Add(&guard.Runner{Client: guardClient, Config: guardConfig}); err != nil {
+		setupLog.Error(err, "unable to add the write guard")
 		os.Exit(1)
 	}
 

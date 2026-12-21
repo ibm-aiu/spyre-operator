@@ -1,0 +1,36 @@
+# Copyright (c) 2026 IBM Corp.
+# SPDX-License-Identifier: Apache-2.0
+
+# Grants the right to write SpyreClusterPolicy and SpyreNodeState to a subject other than cluster-admin.
+#
+# The write guard of the operator (ValidatingAdmissionPolicy spyre-operator-cr-guard) rejects every write
+# to these resources unless the user is authorized for the "manage" verb on spyre.ibm.com/spyrepolicyadmins
+# (CVE-2026-133354). This role is NOT aggregated to admin/edit/view on purpose. Bind it with a ClusterRoleBinding:
+#
+#   oc create clusterrolebinding spyre-policy-managers --clusterrole=spyre-policy-manager --group=<group>
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: spyre-policy-manager
+rules:
+- apiGroups:
+  - spyre.ibm.com
+  resources:
+  - spyrepolicyadmins
+  verbs:
+  - manage
+- apiGroups:
+  - spyre.ibm.com
+  resources:
+  - spyreclusterpolicies
+  - spyreclusterpolicies/status
+  - spyrenodestates
+  - spyrenodestates/status
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch

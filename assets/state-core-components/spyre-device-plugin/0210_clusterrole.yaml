@@ -23,13 +23,20 @@ rules:
   - get
   - list
   - watch
+# The device plugin only updates the SpyreNodeState of its node (spec and status).
+# It never creates or deletes it, and only reads the SpyreClusterPolicy.
+# Keep this in sync with the allow list of the write guard (internal/guard).
 - apiGroups: ["spyre.ibm.com"]
-  resources: ["spyrenodestates", "spyrenodestates/status", "spyreclusterpolicies"]
+  resources: ["spyrenodestates", "spyrenodestates/status"]
   verbs:
-  - create
-  - delete
   - get
   - list
   - patch
   - update
+  - watch
+- apiGroups: ["spyre.ibm.com"]
+  resources: ["spyreclusterpolicies"]
+  verbs:
+  - get
+  - list
   - watch
