@@ -4,7 +4,7 @@
 # +-------------------------------------------------------------------+
 
 ARG BUILDER_IMAGE
-FROM ${BUILDER_IMAGE:-registry.access.redhat.com/ubi9/go-toolset:1.26.10-1794208260} AS builder
+FROM ${BUILDER_IMAGE:-registry.access.redhat.com/ubi9/go-toolset:1.27.5-1797856472} AS builder
 ARG TARGETOS
 ARG TARGETARCH
 USER root
