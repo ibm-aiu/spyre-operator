@@ -148,7 +148,7 @@ CONTROLLER_TOOLS_VERSION 	?= v0.20.0
 CRDOC_VERSION 				?= v0.6.4
 ENVTEST_K8S_VERSION			?= 1.35
 GINKGO_VERSION				?= v2.28.1
-GOLANGCI_LINT_VERSION		?= 2.11.4
+GOLANGCI_LINT_VERSION		?= 2.16.0
 JQ_VERSION 					?= jq-1.7.1
 KIND_VERSION				?= 0.20.0
 KUSTOMIZE_VERSION 			?= v5.4.1
@@ -203,7 +203,7 @@ envtest: $(ENVTEST) ## Download and install setup-envtest
 $(ENVTEST):$(LOCALBIN)
 	GOBIN=$(LOCALBIN) go install sigs.k8s.io/controller-runtime/tools/setup-envtest@v0.24.1
 
-GOLANGCI_LINT_INSTALL_SCRIPT ?= 'https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh'
+GOLANGCI_LINT_INSTALL_SCRIPT ?= 'https://raw.githubusercontent.com/golangci/golangci-lint/v$(GOLANGCI_LINT_VERSION)/install.sh'
 .PHONY: golangci-lint
 golangci-lint: $(GOLANGCI_LINT) ### Download golangci-lint locally if necessary.
 $(GOLANGCI_LINT):$(LOCALBIN)
